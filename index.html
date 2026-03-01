@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NoBrose | Secure Node Proxy</title>
+<!-- Favicon with Fallback -->
+<link rel="icon" type="image/jpeg" id="favicon" href="/fsg.jpg" onerror="this.href='https://gleambringer.github.io/fsg.jpg'">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+* { font-family: 'JetBrains Mono', monospace; box-sizing: border-box; }
+
+body { background: #52525b; color: #f4f4f5; overflow: hidden; }
+
+.glass { background: rgba(82, 82, 91, 0.95); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.1); }
+.node-card { padding: 8px; border-radius: 6px; background: #3f3f46; border-left: 3px solid #71717a; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; }
+.node-card.online { border-left-color: #22c55e; }
+
+#viewport { width: 100%; height: calc(100vh - 160px); border: none; background: #fff; border-radius: 12px; box-shadow: 0 20px 40px rgba(0,0,0,0.15); }
+
+.loading-bar { height: 3px; background: linear-gradient(90deg, #3b82f6, #a855f7, #3b82f6); background-size: 200% 100%; animation: grad 2s linear infinite; width: 0%; transition: width 0.3s; z-index: 1000; position: fixed; top: 0; left: 0; }
+@keyframes grad { 0% { background-position: 0% 50%; } 100% { background-position: 100% 50%; } }
+
+.tab-item { padding: 8px 16px; background: #3f3f46; border: 1px solid #71717a; border-radius: 8px; cursor: pointer; min-width: 140px; transition: all 0.2s; color: #a1a1aa; display: flex; align-items: center; gap: 8px; }
+.tab-item.active { background: #18181b; border-color: #a855f7; color: #f4f4f5; }
+
+.modal-overlay { position: fixed; inset: 0; background: rgba(24, 24, 27, 0.6); backdrop-filter: blur(10px); z-index: 100; display: flex; align-items: center; justify-content: center; }
+.modal-content { background: #27272a; border: 1px solid #3f3f46; border-radius: 16px; padding: 28px; box-shadow: 0 30px 60px -12px rgba(0, 0, 0, 0.4); }
+
+.toggle-switch { width: 44px; height: 22px; background: #71717a; border-radius: 12px; position: relative; cursor: pointer; transition: .3s; }
+.toggle-switch.on { background: #22c55e; }
+.toggle-handle { width: 18px; height: 18px; background: #fff; border-radius: 50%; position: absolute; top: 2px; left: 2px; transition: .2s; }
+.toggle-switch.on .toggle-handle { left: 24px; }
+
+.custom-scroll::-webkit-scrollbar { width: 6px; }
+.custom-scroll::-webkit-scrollbar-thumb { background: #71717a; border-radius: 3px; }
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+</style>
+</head>
+<body class="h-screen flex flex-col">
+
+<div id="loadingBar" class="loading-bar"></div>
+
+<header class="glass h-16 flex items-center px-8 gap-4 shrink-0">
+    <div class="flex items-center gap-3">
+        <img src="/fsg.jpg" onerror="this.src='https://gleambringer.github.io/fsg.jpg'" class="w-10 h-10 rounded-xl shadow-md border border-white/10">
+        <span class="font-bold text-xl tracking-tighter text-white">NoBrose<span class="text-purple-400">.</span></span>
+    </div>
+
+    <div class="flex-1 flex gap-3 items-center">
+        <div class="flex-1 flex items-center bg-[#18181b] rounded-2xl border border-[#3f3f46] px-5 py-2.5 focus-within:border-purple-500/50 transition-all shadow-inner">
+            <i class="fas fa-link text-gray-500 text-xs mr-3"></i>
+            <input type="text" id="addr" placeholder="Enter URL or select tools..." class="bg-transparent w-full text-sm outline-none text-gray-100 placeholder:text-gray-600" onkeypress="if(event.key==='Enter')navigate()">
+        </div>
+        <button onclick="navigate()" class="bg-white text-black px-8 py-2.5 rounded-2xl text-xs font-bold hover:bg-gray-200 transition-all shadow-lg active:scale-95">GO</button>
+    </div>
+
+    <div class="flex items-center gap-2">
+        <button onclick="openTool('vault')" class="w-11 h-11 rounded-2xl glass flex items-center justify-center text-emerald-400 hover:bg-white/10" title="Secure Vault"><i class="fas fa-key"></i></button>
+        <button onclick="openTool('chat')" class="w-11 h-11 rounded-2xl glass flex items-center justify-center text-blue-400 hover:bg-white/10" title="Linacy P2P Chat"><i class="fas fa-comments"></i></button>
+        <button onclick="openSettings()" class="w-11 h-11 rounded-2xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-300 hover:bg-purple-500/30 transition-all">
+            <i class="fas fa-cog"></i>
+        </button>
+    </div>
+</header>
+
+<div class="glass h-14 flex items-center px-6 gap-2 shrink-0 border-t-0">
+    <div id="tabs" class="flex gap-2 flex-1 overflow-x-auto scrollbar-hide"></div>
+    <button onclick="newTab()" class="w-9 h-9 rounded-xl glass flex items-center justify-center text-gray-400 hover:text-white transition-all"><i class="fas fa-plus text-xs"></i></button>
+</div>
+
+<main class="flex-1 relative p-6">
+    <div id="frameContainer" class="w-full h-full">
+        <iframe id="viewport" class="w-full h-full hidden"></iframe>
+        <div id="toolContainer" class="w-full h-full rounded-xl overflow-hidden shadow-2xl"></div>
+    </div>
+    
+    <div id="welcomeScreen" class="absolute inset-0 z-10 flex items-center justify-center bg-[#52525b]">
+        <div class="max-w-xl p-12 border border-white/5 rounded-[2rem] bg-[#18181b] shadow-2xl text-center">
+            <div class="w-20 h-20 bg-gradient-to-br from-purple-500 to-blue-600 rounded-3xl mx-auto mb-8 flex items-center justify-center shadow-2xl shadow-purple-500/30">
+                <i class="fas fa-shield-alt text-3xl text-white"></i>
+            </div>
+            <h1 class="text-4xl font-black text-white mb-4 tracking-tight">Proxy. Peer. Private.</h1>
+            <p class="text-gray-400 text-base leading-relaxed mb-10">
+                Experience the web via 30+ global nodes, chat directly via P2P Linacy, or secure data in the Nol Vault.
+            </p>
+            <button onclick="closeWelcome()" class="w-full py-5 bg-white text-black rounded-[1.25rem] text-sm font-bold hover:bg-gray-200 transition-all uppercase tracking-widest shadow-xl">Launch Instance</button>
+        </div>
+    </div>
+</main>
+
+<!-- Settings Modal -->
+<div id="settingsModal" class="modal-overlay hidden">
+    <div class="modal-content w-full max-w-lg">
+        <div class="flex justify-between items-center mb-8">
+            <h2 class="text-2xl font-bold text-white">Instance Config</h2>
+            <button onclick="closeSettings()" class="text-gray-400"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="space-y-6">
+            <div>
+                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-2">Relay Node</label>
+                <select id="primaryNodeSelect" class="w-full bg-[#18181b] border border-[#3f3f46] rounded-xl p-4 text-sm text-gray-200 outline-none" onchange="updatePrimaryNode(this.value)">
+                    <option value="codetabs">Codetabs (Default)</option>
+                    <optgroup id="backupList" label="Backups"></optgroup>
+                </select>
+            </div>
+            <div class="p-5 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-between">
+                <div>
+                    <div class="text-sm font-bold text-white">Static Snapshot Mode</div>
+                    <div class="text-[9px] text-gray-500">Render sites as static images (Bypass JS)</div>
+                </div>
+                <div id="imageToggle" class="toggle-switch" onclick="toggleImageMode()">
+                    <div class="toggle-handle"></div>
+                </div>
+            </div>
+            <button onclick="testProxies()" class="w-full py-3 border border-purple-500/30 text-purple-400 rounded-xl text-xs font-bold hover:bg-purple-500/10">DIAGNOSE NODES</button>
+            <div id="testList" class="max-h-32 overflow-y-auto custom-scroll space-y-1"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+// Logic to inject the provided tools
+const LINACY_HTML = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Linacy</title>
+    <script src="https://cdn.tailwindcss.com"><\/script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"><\/script>
+    <style>
+        body { background-color: #18181b; color: #d1d1d6; font-family: ui-sans-serif, system-ui, sans-serif; height: 100vh; margin: 0; display: flex; align-items: center; justify-content: center; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="p-4">
+    <div class="w-full max-w-md bg-[#2c2c2e] rounded-2xl shadow-2xl border border-[#48484a] overflow-hidden">
+        <div id="screen-landing" class="p-8 text-center">
+            <h1 class="text-3xl font-light tracking-tight text-[#f2f2f7] mb-2">Linacy</h1>
+            <p class="text-sm text-[#8e8e93] mb-8">Direct peer-to-peer messaging</p>
+            <div class="space-y-4">
+                <input id="reg-username" type="text" placeholder="Set your username" class="w-full bg-[#1c1c1e] border border-[#3a3a3c] rounded-lg px-4 py-3 outline-none focus:border-[#636366] transition-colors">
+                <button onclick="handleRegister()" class="w-full bg-[#48484a] hover:bg-[#636366] text-white font-medium py-3 rounded-lg transition-all">Initialize Identity</button>
+            </div>
+        </div>
+        <div id="screen-menu" class="hidden p-8">
+            <div class="flex justify-between items-center mb-10">
+                <div>
+                    <span class="text-xs uppercase tracking-widest text-[#8e8e93]">Identity</span>
+                    <h2 id="display-my-username" class="text-xl font-medium text-[#f2f2f7]"></h2>
+                </div>
+                <div class="h-2 w-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]"></div>
+            </div>
+            <div class="space-y-6">
+                <div class="space-y-3">
+                    <label class="text-xs text-[#8e8e93] ml-1">Connect with Peer</label>
+                    <input id="target-username" type="text" placeholder="Enter recipient's username" class="w-full bg-[#1c1c1e] border border-[#3a3a3c] rounded-lg px-4 py-3 outline-none focus:border-[#636366] transition-colors">
+                    <button onclick="handleJoin()" class="w-full bg-[#f2f2f7] text-[#1c1c1e] hover:bg-white font-semibold py-3 rounded-lg transition-all">Establish Link</button>
+                </div>
+            </div>
+        </div>
+        <div id="screen-chat" class="hidden flex flex-col h-[500px]">
+            <div class="p-4 border-b border-[#3a3a3c] flex justify-between items-center bg-[#2c2c2e]">
+                <div><h3 id="display-target-username" class="text-sm font-semibold text-[#f2f2f7]"></h3></div>
+                <button onclick="goBack()" class="text-xs text-[#8e8e93] hover:text-white underline">Disconnect</button>
+            </div>
+            <div id="chat-messages" class="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-hide bg-[#242426]"></div>
+            <form onsubmit="sendMessage(event)" class="p-4 bg-[#2c2c2e] border-t border-[#3a3a3c]">
+                <input id="message-input" type="text" placeholder="Type a message..." class="w-full bg-[#1c1c1e] border border-[#3a3a3c] rounded-full px-5 py-2.5 outline-none text-sm">
+            </form>
+        </div>
+    </div>
+    <script>
+        let peer = null; let conn = null; let myUsername = ""; let targetUsername = "";
+        const screens = { landing: document.getElementById('screen-landing'), menu: document.getElementById('screen-menu'), chat: document.getElementById('screen-chat') };
+        function showScreen(name) { Object.values(screens).forEach(s => s.classList.add('hidden')); screens[name].classList.remove('hidden'); }
+        function appendMessage(sender, text, isMe) {
+            const container = document.getElementById('chat-messages');
+            const d = document.createElement('div');
+            d.className = "flex " + (isMe ? 'justify-end' : 'justify-start');
+            d.innerHTML = '<div class="max-w-[80%] px-4 py-2 rounded-2xl text-sm ' + (isMe ? 'bg-[#48484a] text-white' : 'bg-[#3a3a3c] text-[#d1d1d6]') + '">' + text + '</div>';
+            container.appendChild(d); container.scrollTop = container.scrollHeight;
+        }
+        window.handleRegister = function() {
+            const input = document.getElementById('reg-username'); myUsername = input.value.trim().toLowerCase();
+            if (!myUsername) return;
+            peer = new Peer('linacy-v2-' + myUsername);
+            peer.on('open', () => { document.getElementById('display-my-username').innerText = input.value; showScreen('menu'); });
+            peer.on('connection', (c) => { conn = c; setupListeners(); targetUsername = conn.peer.replace('linacy-v2-', ''); document.getElementById('display-target-username').innerText = targetUsername; showScreen('chat'); });
+        };
+        window.handleJoin = function() {
+            const targetId = document.getElementById('target-username').value.trim().toLowerCase();
+            if (!targetId) return;
+            conn = peer.connect('linacy-v2-' + targetId);
+            conn.on('open', () => { document.getElementById('display-target-username').innerText = targetId; setupListeners(); showScreen('chat'); });
+        };
+        function setupListeners() {
+            conn.on('data', (d) => appendMessage(targetUsername, d, false));
+            conn.on('close', () => goBack());
+        }
+        window.sendMessage = function(e) {
+            e.preventDefault(); const i = document.getElementById('message-input');
+            if(!i.value || !conn) return;
+            conn.send(i.value); appendMessage(myUsername, i.value, true); i.value = '';
+        };
+        window.goBack = function() { if(conn) conn.close(); showScreen('menu'); };
+    <\/script>
+</body>
+</html>`;
+
+const VAULT_HTML = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nol Secure Vault</title>
+    <script src="https://cdn.tailwindcss.com"><\/script>
+    <style>
+        body { background:#18181b; color:#d1d1d6; font-family:system-ui; height:100vh; margin:0; display:flex; align-items:center; justify-content:center; }
+        .glow { box-shadow:0 0 40px rgba(99,102,241,0.1); }
+    </style>
+</head>
+<body class="p-6">
+<div class="w-full max-w-2xl bg-[#111827] rounded-2xl p-8 glow border border-indigo-500/20">
+    <div class="flex justify-between items-center mb-6">
+        <h2 class="text-xl font-semibold text-indigo-400">Nol Secure Vault</h2>
+        <span class="text-[10px] text-gray-500 uppercase tracking-widest">E2E Local Cipher</span>
+    </div>
+    <div class="grid grid-cols-2 gap-4 mb-4">
+        <input type="password" id="passInput" placeholder="Password" class="bg-[#1f2937] p-3 rounded-lg border border-gray-700 outline-none focus:border-indigo-500">
+        <input type="text" id="pinInput" maxlength="10" placeholder="10-Digit PIN" class="bg-[#1f2937] p-3 rounded-lg border border-gray-700 outline-none focus:border-indigo-500">
+    </div>
+    <textarea id="mainText" placeholder="Input Text..." class="w-full h-32 bg-[#1f2937] p-4 rounded-lg border border-gray-700 mb-4 outline-none focus:border-indigo-500"><\/textarea>
+    <div class="flex gap-4 mb-4">
+        <button onclick="process(true)" class="flex-1 bg-indigo-600 py-3 rounded-lg font-bold">Encrypt</button>
+        <button onclick="process(false)" class="flex-1 bg-emerald-600 py-3 rounded-lg font-bold">Decrypt</button>
+    </div>
+    <textarea id="resultText" readonly placeholder="Output..." class="w-full h-32 bg-[#1f2937] p-4 rounded-lg border border-dashed border-gray-700 outline-none"><\/textarea>
+</div>
+<script>
+    const enc = new TextEncoder(); const dec = new TextDecoder();
+    function bufToB64(b){ return btoa(String.fromCharCode(...new Uint8Array(b))); }
+    function b64ToBuf(s){ return Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer; }
+    async function heavyHash(p,i){
+        let d=enc.encode(p+":"+i);
+        for(let j=0;j<8;j++){ d=await crypto.subtle.digest("SHA-512",d); d=await crypto.subtle.digest("SHA-512",enc.encode(bufToB64(d)+i)); }
+        return d;
+    }
+    async function derive(p,n,s){
+        const b=await heavyHash(p,n);
+        const k=await crypto.subtle.importKey("raw",b,{name:"PBKDF2"},false,["deriveKey"]);
+        return crypto.subtle.deriveKey({name:"PBKDF2",salt:s,iterations:600000,hash:"SHA-512"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+    }
+    async function process(isEnc){
+        const text=document.getElementById("mainText").value;
+        const pass=document.getElementById("passInput").value;
+        const pin=document.getElementById("pinInput").value;
+        if(!text||!pass||pin.length!==10) return;
+        try {
+            if(isEnc){
+                const salt=crypto.getRandomValues(new Uint8Array(32));
+                const iv=crypto.getRandomValues(new Uint8Array(16));
+                const key=await derive(pass,pin,salt);
+                const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:enc.encode(pin)},key,enc.encode(text));
+                document.getElementById("resultText").value=[bufToB64(salt),bufToB64(iv),bufToB64(cipher)].join(".");
+            } else {
+                const p=text.split(".");
+                const key=await derive(pass,pin,b64ToBuf(p[0]));
+                const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(b64ToBuf(p[1])),additionalData:enc.encode(pin)},key,b64ToBuf(p[2]));
+                document.getElementById("resultText").value=dec.decode(plain);
+            }
+        } catch(e){ document.getElementById("resultText").value="ERR"; }
+    }
+<\/script>
+</body>
+</html>`;
+
+const allProxies = [
+    { n: 'codetabs', u: 'https://api.codetabs.com/v1/proxy?quest=' },
+    { n: 'goeagles', u: 'https://goeagles.onrender.com/proxy?url=' },
+    { n: 'allorigins', u: 'https://api.allorigins.win/raw?url=' },
+    { n: 'corsproxy-io', u: 'https://corsproxy.io/?' },
+    { n: 'thingproxy', u: 'https://thingproxy.freeboard.io/fetch/' },
+    { n: 'yacdn', u: 'https://yacdn.org/proxy/' },
+    { n: 'whateverorigin', u: 'https://api.whateverorigin.dev/get?url=' },
+    { n: 'cors-lol', u: 'https://api.cors.lol/?url=' },
+    { n: 'bridged-cc', u: 'https://cors.bridged.cc/' },
+    { n: 'worker-a', u: 'https://worker-proxy.me.workers.dev/?u=' },
+    { n: 'worker-b', u: 'https://proxy-2.me.workers.dev/?u=' },
+    { n: 'heroku-cors', u: 'https://cors-anywhere.herokuapp.com/' },
+    { n: 'fly-proxy', u: 'https://api.fly.dev/proxy?url=' },
+    { n: 'staticaly', u: 'https://api.staticaly.com/proxy?url=' },
+    { n: 'cors-sh', u: 'https://proxy.cors.sh/' },
+    { n: 'jsonp-af', u: 'https://jsonp.afeld.me/?url=' },
+    { n: 'render-34', u: 'https://node-34.onrender.com/get?u=' },
+    { n: 'weserv', u: 'https://images.weserv.nl/?url=' },
+    { n: 'scraper', u: 'https://api.scraperapi.com?api_key=test&url=' },
+    { n: 'node-x1', u: 'https://node-x1.onrender.com/proxy?u=' },
+    { n: 'node-x2', u: 'https://node-x2.onrender.com/proxy?u=' },
+    { n: 'node-x3', u: 'https://node-x3.onrender.com/proxy?u=' },
+    { n: 'node-x4', u: 'https://node-x4.onrender.com/proxy?u=' },
+    { n: 'node-x5', u: 'https://node-x5.onrender.com/proxy?u=' },
+    { n: 'node-x6', u: 'https://node-x6.onrender.com/proxy?u=' },
+    { n: 'node-x7', u: 'https://node-x7.onrender.com/proxy?u=' },
+    { n: 'node-x8', u: 'https://node-x8.onrender.com/proxy?u=' },
+    { n: 'node-x9', u: 'https://node-x9.onrender.com/proxy?u=' },
+    { n: 'node-x10', u: 'https://node-x10.onrender.com/proxy?u=' },
+    { n: 'node-x11', u: 'https://node-x11.onrender.com/proxy?u=' }
+];
+
+let state = { tabs: [], activeTab: null, imageOnly: false, customPrimary: 'codetabs' };
+
+function init() {
+    const saved = localStorage.getItem('nb_v4_robust');
+    if(saved) {
+        state = {...state, ...JSON.parse(saved)};
+        if(state.imageOnly) document.getElementById('imageToggle').classList.add('on');
+        document.getElementById('primaryNodeSelect').value = state.customPrimary;
+    }
+    const list = document.getElementById('backupList');
+    allProxies.slice(1).forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.n; opt.textContent = p.n;
+        list.appendChild(opt);
+    });
+    newTab('https://example.com');
+}
+
+function save() { localStorage.setItem('nb_v4_robust', JSON.stringify(state)); }
+function openSettings() { document.getElementById('settingsModal').classList.remove('hidden'); }
+function closeSettings() { document.getElementById('settingsModal').classList.add('hidden'); }
+function closeWelcome() { document.getElementById('welcomeScreen').style.display = 'none'; }
+
+function openTool(type) {
+    const tabId = Date.now();
+    const tab = { id: tabId, title: type === 'chat' ? 'Linacy P2P' : 'Nol Vault', url: 'local://' + type };
+    state.tabs.push(tab);
+    state.activeTab = tabId;
+    renderTabs();
+    switchTool(type);
+}
+
+function switchTool(type) {
+    document.getElementById('viewport').classList.add('hidden');
+    const container = document.getElementById('toolContainer');
+    container.classList.remove('hidden');
+    container.innerHTML = `<iframe class="w-full h-full border-none"></iframe>`;
+    container.querySelector('iframe').contentWindow.document.open();
+    container.querySelector('iframe').contentWindow.document.write(type === 'chat' ? LINACY_HTML : VAULT_HTML);
+    container.querySelector('iframe').contentWindow.document.close();
+}
+
+function newTab(u = '') {
+    const tab = { id: Date.now(), title: u ? u : 'New Tab', url: u };
+    state.tabs.push(tab);
+    state.activeTab = tab.id;
+    renderTabs();
+    if(u) navigate(u);
+}
+
+function renderTabs() {
+    const c = document.getElementById('tabs');
+    c.innerHTML = '';
+    state.tabs.forEach(t => {
+        const d = document.createElement('div');
+        d.className = `tab-item ${t.id === state.activeTab ? 'active' : ''}`;
+        d.innerHTML = `<i class="fas ${t.url.startsWith('local://chat') ? 'fa-comments' : (t.url.startsWith('local://vault') ? 'fa-key' : 'fa-globe')} text-[10px]"></i><span class="truncate text-[10px] font-bold uppercase">${t.title}</span>`;
+        d.onclick = () => { 
+            state.activeTab = t.id; 
+            renderTabs();
+            if(t.url.startsWith('local://')) {
+                switchTool(t.url.split('//')[1]);
+            } else {
+                document.getElementById('toolContainer').classList.add('hidden');
+                document.getElementById('viewport').classList.remove('hidden');
+                document.getElementById('addr').value = t.url;
+                load(t.url);
+            }
+        };
+        c.appendChild(d);
+    });
+}
+
+function navigate(url) {
+    const raw = url || document.getElementById('addr').value;
+    if(!raw) return;
+    let u = raw.trim();
+    if(!u.startsWith('http') && !u.startsWith('local')) u = 'https://' + u;
+    const tab = state.tabs.find(t => t.id === state.activeTab);
+    tab.url = u;
+    tab.title = u.replace('https://','').split('/')[0];
+    renderTabs();
+    load(u);
+}
+
+async function load(u) {
+    if(!u || u.startsWith('local')) return;
+    const v = document.getElementById('viewport');
+    const bar = document.getElementById('loadingBar');
+    v.classList.remove('hidden');
+    document.getElementById('toolContainer').classList.add('hidden');
+    bar.style.width = '30%';
+
+    if(state.imageOnly) {
+        v.srcdoc = `<body style="margin:0;background:#52525b;display:flex;justify-content:center;padding:40px"><img src="https://api.grabz.it/convert?key=NTY5OGVkNTQ5ZGM0NGI4MGFhNTRhMzFjMTExN2JkNzg&format=jpg&url=${encodeURIComponent(u)}" style="max-width:100%;border-radius:12px;box-shadow:0 30px 100px rgba(0,0,0,0.5)"></body>`;
+        bar.style.width = '100%'; setTimeout(()=>bar.style.width='0%', 300);
+        return;
+    }
+
+    let pool = [...allProxies];
+    const pref = pool.find(p => p.n === state.customPrimary);
+    if(pref) pool = [pref, ...pool.filter(p => p.n !== state.customPrimary)];
+
+    for(let p of pool) {
+        try {
+            const r = await fetch(p.u + encodeURIComponent(u));
+            if(r.ok) {
+                let txt = await r.text();
+                v.srcdoc = txt.replace(/(src|href)=["']((?!\/\/)(?!http)[^"']+)["']/gi, (m, a, path) => {
+                    const b = new URL(u);
+                    let full = path.startsWith('/') ? b.origin + path : b.origin + '/' + path;
+                    return `${a}="${p.u}${full}"`;
+                }).replace(/<head>/, `<head><base href="${u}">`);
+                break;
+            }
+        } catch(e) {}
+    }
+    bar.style.width = '100%'; setTimeout(()=>bar.style.width='0%', 300);
+}
+
+function updatePrimaryNode(v) { state.customPrimary = v; save(); }
+function toggleImageMode() { state.imageOnly = !state.imageOnly; document.getElementById('imageToggle').classList.toggle('on'); save(); }
+
+async function testProxies() {
+    const list = document.getElementById('testList');
+    list.innerHTML = '<div class="text-[9px] text-purple-400 animate-pulse">Scanning network...</div>';
+    for(let p of allProxies.slice(0, 10)) {
+        const start = Date.now();
+        let ok = false;
+        try { await fetch(p.u + encodeURIComponent('https://google.com'), { mode: 'no-cors' }); ok = true; } catch(e) {}
+        const d = document.createElement('div');
+        d.className = `node-card ${ok ? 'online' : 'offline'}`;
+        d.innerHTML = `<span>${p.n}</span><span>${ok ? (Date.now()-start)+'ms' : 'DOWN'}</span>`;
+        list.appendChild(d);
+    }
+}
+
+init();
+</script>
+</body>
+</html>
